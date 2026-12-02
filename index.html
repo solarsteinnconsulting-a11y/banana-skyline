@@ -19,7 +19,7 @@
   header{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:8px;flex-wrap:wrap}
   #score{font-size:19px;font-weight:700;letter-spacing:.5px}
   #score .p1{color:var(--p1)} #score .p2{color:var(--p2)}
-  #turn{color:var(--dim)}
+  #turn,#planes{color:var(--dim)}
   #wind{font-weight:700;min-width:160px;text-align:right}
   #musicBtn{padding:6px 12px;min-height:40px}
   #wrap{position:relative;width:100%}
@@ -61,6 +61,7 @@
 <div id="app">
   <header>
     <div id="score"><span class="p1" id="n0">Player 1</span> <span class="p1" id="s0">0</span> : <span class="p2" id="s1">0</span> <span class="p2" id="n1">Player 2</span></div>
+    <div id="planes" title="Airplane hits">✈ 0 : 0</div>
     <div id="turn"></div>
     <div id="wind"></div>
     <button id="musicBtn" aria-label="Toggle music">🎷 on</button>
@@ -78,20 +79,20 @@
     <summary>⚙ Settings &amp; help</summary>
     <div id="opts">
       <label>Opponent <select id="opp"><option value="h">Human</option><option value="e">CPU – easy</option><option value="n">CPU – normal</option><option value="d">CPU – deadly</option></select></label>
-      <label>First to <select id="target"><option>1</option><option>3</option><option selected>5</option><option>10</option></select></label>
+      <label>First to <select id="target"><option value="100">100</option><option value="300">300</option><option value="500" selected>500</option><option value="1000">1000</option></select> pts</label>
       <label><input type="checkbox" id="sfx" checked> sound fx</label>
       <label><input type="checkbox" id="guide" checked> aim guide</label>
       <label>Music volume <input type="range" id="mv" min="0" max="100" value="55"></label>
       <button id="newGame">New game</button>
     </div>
-    <p id="help"><b>Tap to aim:</b> press near your gorilla, drag back like a slingshot, release to throw. The dots show the first moments of the flight. Or use the sliders and Throw. Keyboard: ↑↓ angle, ←→ velocity (Shift = ×5), Enter/Space throws. Angle is measured from horizontal for both players. Drag acts on the banana relative to the wind, so headwinds hurt a lot more than tailwinds help. Hits crater buildings; gorillas fall if you blow out the roof beneath them.</p>
+    <p id="help"><b>Tap to aim:</b> press near your gorilla, drag back like a slingshot, release to throw. The dots show the first moments of the flight. Or use the sliders and Throw. Keyboard: ↑↓ angle, ←→ velocity (Shift = ×5), Enter/Space throws. Angle is measured from horizontal for both players. Drag acts on the banana relative to the wind, so headwinds hurt a lot more than tailwinds help. Hits crater buildings; gorillas fall if you blow out the roof beneath them. Scoring: 100 points for hitting a gorilla, 50 bonus points for shooting down the little airplane (the banana keeps flying after it hits the plane, so you can get both with one throw). First to the target score wins.</p>
   </details>
 </div>
 
 <script>
 (() => {
 'use strict';
-const W = 960, H = 560;
+const W = 960, H = 700;
 const PPM = 8;          // pixels per metre
 const G = 9.81;         // m/s^2
 const KD = 0.0025;      // quadratic drag coefficient (1/m)
@@ -360,10 +361,11 @@ document.addEventListener('visibilitychange', () => {
 let blds = [], gor = [], wind = 0, turn = 0, state = 'aim', roundNo = 0;
 let score = [0, 0], banana = null, traces = [[], []], shake = 0, stars = [], clouds = [];
 let particles = [], blasts = [], trail = [], drag = null;
+let plane = null, planeTimer = 0, texts = [], hits = [0, 0];
 const params = [{ a: 45, v: 40 }, { a: 45, v: 40 }];
 let aiTimer = null, nextTimer = null;
-for (let i = 0; i < 110; i++) stars.push({ x: rnd(0, W), y: rnd(0, 320), r: rnd(0.5, 1.5), a: rnd(0.3, 1), p: rnd(0, 6) });
-for (let i = 0; i < 6; i++) clouds.push({ x: rnd(0, W), y: rnd(60, 250), s: rnd(0.7, 1.5), v: rnd(3, 9) });
+for (let i = 0; i < 110; i++) stars.push({ x: rnd(0, W), y: rnd(0, 400), r: rnd(0.5, 1.5), a: rnd(0.3, 1), p: rnd(0, 6) });
+for (let i = 0; i < 6; i++) clouds.push({ x: rnd(0, W), y: rnd(70, 340), s: rnd(0.7, 1.5), v: rnd(3, 9) });
 
 const PALETTE = ['#a8423f', '#3f7fa8', '#5d5f78', '#3fa886', '#a8703f', '#6a6fb0', '#8a4f8f'];
 
@@ -547,6 +549,65 @@ function crater(x, y, r) {
   fire(x, y, false);
 }
 
+// ---------- airplane (bonus target) ----------
+const PLANE_PTS = 50;
+function spawnPlane(onScreen) {
+  const dir = Math.random() < 0.5 ? 1 : -1;
+  const y = rnd(100, 260);
+  plane = {
+    x: onScreen ? rnd(160, W - 160) : (dir === 1 ? -55 : W + 55),
+    y, ty: y, dir, speed: rnd(85, 120), vy: 0,
+    state: 'fly', rot: 0, prop: 0, puff: 0
+  };
+}
+function hitPlane(who) {
+  const p = plane;
+  p.state = 'down'; p.vy = -35; p.rot = 0;
+  score[who] += PLANE_PTS; hits[who]++;
+  texts.push({ x: clamp(p.x, 50, W - 50), y: p.y - 16, t: 0, str: '+' + PLANE_PTS + ' ✈', col: who === 0 ? '#ffe135' : '#78dcff' });
+  fire(p.x, p.y, false);
+  tone(660, 1320, 0.25, 'triangle', 0.08);
+  shake = Math.max(shake, 3);
+  hud();
+}
+function updatePlane(dt) {
+  if (!plane) {
+    planeTimer -= dt;
+    if (planeTimer <= 0) spawnPlane(false);
+    return;
+  }
+  const p = plane;
+  p.prop += dt * 45;
+  p.puff -= dt;
+  if (p.state === 'fly') {
+    p.x += p.dir * p.speed * dt;
+    p.vy = clamp((p.ty - p.y) * 0.9, -45, 45);
+    p.y += p.vy * dt;
+    if (p.puff <= 0) {
+      p.puff = 0.1;
+      particles.push({ x: p.x - p.dir * 27, y: p.y + 1, vx: -p.dir * 6, vy: rnd(-5, 5), life: 0.9, max: 0.9, size: rnd(2.5, 4), smoke: true, noGrav: true, col: '#ffffff' });
+    }
+    if ((p.dir === 1 && p.x > W + 55) || (p.dir === -1 && p.x < -55)) {
+      p.dir = -p.dir; p.ty = rnd(100, 260); p.speed = rnd(85, 125);
+    }
+  } else {
+    p.vy += 320 * dt;
+    p.x += p.dir * p.speed * 0.55 * dt;
+    p.y += p.vy * dt;
+    p.rot += p.dir * 3.2 * dt;
+    if (p.puff <= 0) {
+      p.puff = 0.04;
+      particles.push({ x: p.x, y: p.y, vx: rnd(-15, 15), vy: rnd(-25, 0), life: rnd(0.4, 0.8), max: 0.8, col: Math.random() < 0.5 ? '#ffb02e' : '#ff5a2e', size: rnd(2, 5), noGrav: true });
+      particles.push({ x: p.x, y: p.y, vx: rnd(-10, 10), vy: rnd(-30, -10), life: 1.2, max: 1.2, size: rnd(5, 8), smoke: true, noGrav: true });
+    }
+    if (solid(p.x, p.y) || p.y > H + 20) {
+      if (solid(p.x, p.y)) crater(p.x, p.y, 20); else fire(p.x, p.y, false);
+      sfxBoom(false); shake = Math.max(shake, 5);
+      plane = null; planeTimer = rnd(3, 6);
+    }
+  }
+}
+
 // ---------- flow ----------
 const isAI = t => $('opp').value !== 'h' && t === 1;
 
@@ -564,6 +625,7 @@ function hud() {
   $('n0').textContent = 'Player 1';
   $('n1').textContent = ai ? 'CPU' : 'Player 2';
   $('s0').textContent = score[0]; $('s1').textContent = score[1];
+  $('planes').textContent = '✈ ' + hits[0] + ' : ' + hits[1];
   const who = turn === 0 ? 'Player 1' : (ai ? 'CPU' : 'Player 2');
   $('turn').textContent = state === 'aim' ? `${who}'s turn` : '';
   const n = Math.min(5, Math.ceil(Math.abs(wind) / 3));
@@ -578,11 +640,12 @@ function startRound() {
   wind = Math.round(rnd(-MAXWIND, MAXWIND) * 10) / 10;
   turn = roundNo % 2 === 0 ? 1 : 0;
   traces = [[], []]; particles = []; blasts = []; banana = null; trail = []; drag = null;
+  texts = []; planeTimer = 0; spawnPlane(true);
   state = 'aim';
   $('overlay').style.display = 'none';
   hud(); syncControls(); maybeAI();
 }
-function newGame() { score = [0, 0]; roundNo = 0; params[0] = { a: 45, v: 40 }; params[1] = { a: 45, v: 40 }; startRound(); }
+function newGame() { score = [0, 0]; hits = [0, 0]; roundNo = 0; params[0] = { a: 45, v: 40 }; params[1] = { a: 45, v: 40 }; startRound(); }
 
 function nextTurn() {
   turn ^= 1;
@@ -636,15 +699,17 @@ function kill(i) {
   cctx.restore();
   refreshMask();
   const w = 1 - i;
-  score[w]++;
+  score[w] += 100;
+  texts.push({ x: gor[w].x, y: gor[w].y - 56, t: 0, str: '+100', col: w === 0 ? '#ffe135' : '#78dcff' });
   gor[w].dance = true;
   state = 'over'; banana = null;
   hud(); syncControls();
   nextTimer = setTimeout(() => {
     const need = +$('target').value;
-    if (score[w] >= need) {
+    const lead = score[0] === score[1] ? -1 : (score[0] > score[1] ? 0 : 1);
+    if (Math.max(score[0], score[1]) >= need && lead >= 0) {
       const ai = $('opp').value !== 'h';
-      $('winText').textContent = `${w === 0 ? 'Player 1' : (ai ? 'CPU' : 'Player 2')} wins ${score[0]}–${score[1]}`;
+      $('winText').textContent = `${lead === 0 ? 'Player 1' : (ai ? 'CPU' : 'Player 2')} wins ${score[0]}–${score[1]}  (✈ ${hits[0]}–${hits[1]})`;
       $('overlay').style.display = 'flex';
     } else startRound();
   }, 2200);
@@ -669,6 +734,9 @@ function update(dt) {
   for (const b of blasts) b.t += dt;
   blasts = blasts.filter(b => b.t < 0.7);
   for (const c of clouds) { c.x += c.v * dt; if (c.x > W + 120) c.x = -140; }
+  updatePlane(dt);
+  for (const tx of texts) { tx.t += dt; tx.y -= 28 * dt; }
+  texts = texts.filter(tx => tx.t < 1.5);
   shake = Math.max(0, shake - dt * 30);
   for (const g of gor) {
     if (g.dead) continue;
@@ -681,6 +749,7 @@ function update(dt) {
     for (let i = 0; i < steps; i++) {
       stepBanana(banana, h);
       banana.rot += banana.spin * h;
+      if (plane && plane.state === 'fly' && Math.abs(banana.x * PPM - plane.x) < 30 && Math.abs(banana.y * PPM - plane.y) < 13) hitPlane(turn);
       const r = testHit(banana, turn);
       if (r !== null) { onBananaEnd(r); break; }
     }
@@ -768,6 +837,65 @@ function drawBanana(b) {
   ctx.restore();
 }
 
+const BANNER_TEXT = 'BONUS +50';   // text on the banner the plane tows
+function drawBanner(p) {
+  if (p.state !== 'fly') return;
+  const t = performance.now() / 1000, d = p.dir;
+  const ax = p.x - d * 29, ay = p.y + 2;
+  const rope = 14, len = 92, hgt = 20, N = 14;
+  const bx = ax - d * rope;
+  const yAt = u => ay + Math.sin(t * 6 - u * 5) * 3.2 * u;
+  ctx.save();
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = '#555'; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, yAt(0) - hgt / 2 + 3); ctx.moveTo(ax, ay); ctx.lineTo(bx, yAt(0) + hgt / 2 - 3); ctx.stroke();
+  ctx.beginPath();
+  for (let i = 0; i <= N; i++) { const u = i / N; const x = bx - d * len * u, y = yAt(u) - hgt / 2; if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y); }
+  for (let i = N; i >= 0; i--) { const u = i / N; ctx.lineTo(bx - d * len * u, yAt(u) + hgt / 2); }
+  ctx.closePath();
+  ctx.fillStyle = '#fff8e1'; ctx.fill();
+  ctx.strokeStyle = '#c92f2f'; ctx.lineWidth = 1.5; ctx.stroke();
+  ctx.fillStyle = '#c92f2f'; ctx.font = 'bold 12px -apple-system, system-ui, sans-serif';
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(BANNER_TEXT, bx - d * len * 0.5, yAt(0.5) + 0.5);
+  ctx.restore();
+}
+
+function drawPlane(p) {
+  ctx.save();
+  ctx.translate(p.x, p.y);
+  ctx.rotate(p.state === 'fly' ? Math.atan2(p.vy, p.speed) * 0.7 * p.dir : p.rot);
+  ctx.scale(p.dir, 1);
+  ctx.lineJoin = 'round'; ctx.lineWidth = 1;
+  // tail fin + tailplane
+  ctx.fillStyle = '#c92f2f'; ctx.strokeStyle = '#6b1a1a';
+  ctx.beginPath(); ctx.moveTo(-22, -3); ctx.lineTo(-30, -15); ctx.lineTo(-21, -15); ctx.lineTo(-12, -4); ctx.closePath(); ctx.fill(); ctx.stroke();
+  ctx.beginPath(); ctx.ellipse(-24, 0, 6, 2, 0, 0, 7); ctx.fill(); ctx.stroke();
+  // fuselage with red stripe
+  const fg = ctx.createLinearGradient(0, -8, 0, 8);
+  fg.addColorStop(0, '#ffffff'); fg.addColorStop(1, '#cfd6e6');
+  ctx.beginPath(); ctx.ellipse(0, 0, 27, 7.5, 0, 0, 7);
+  ctx.fillStyle = fg; ctx.fill();
+  ctx.save(); ctx.clip(); ctx.fillStyle = '#e23b3b'; ctx.fillRect(-30, 1.5, 60, 3); ctx.restore();
+  ctx.beginPath(); ctx.ellipse(0, 0, 27, 7.5, 0, 0, 7); ctx.strokeStyle = '#6b1a1a'; ctx.stroke();
+  // cockpit
+  ctx.beginPath(); ctx.ellipse(7, -4.5, 6, 3.4, 0, 0, 7);
+  ctx.fillStyle = '#8fd3ff'; ctx.fill(); ctx.strokeStyle = '#33607a'; ctx.stroke();
+  // wing
+  ctx.beginPath(); ctx.ellipse(-3, 3, 13, 3, 0, 0, 7);
+  ctx.fillStyle = '#e23b3b'; ctx.fill(); ctx.strokeStyle = '#6b1a1a'; ctx.stroke();
+  // wheel
+  ctx.strokeStyle = '#333'; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.moveTo(8, 6); ctx.lineTo(9, 11); ctx.stroke();
+  ctx.fillStyle = '#222'; ctx.beginPath(); ctx.arc(9, 12, 2.6, 0, 7); ctx.fill();
+  // cowl + spinning propeller
+  ctx.fillStyle = '#c92f2f'; ctx.beginPath(); ctx.arc(26, 0, 5, 0, 7); ctx.fill();
+  ctx.fillStyle = 'rgba(230,230,240,.5)'; ctx.beginPath(); ctx.ellipse(31, 0, 2.2, 11, 0, 0, 7); ctx.fill();
+  const bl = Math.abs(Math.sin(p.prop)) * 10 + 1;
+  ctx.fillStyle = '#444'; ctx.fillRect(30.2, -bl, 1.8, bl * 2);
+  ctx.restore();
+}
+
 function draw() {
   const t = performance.now() / 1000;
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
@@ -777,7 +905,7 @@ function draw() {
   for (const s of stars) { ctx.fillStyle = `rgba(255,255,255,${s.a * (0.6 + 0.4 * Math.sin(t * 2 + s.p))})`; ctx.fillRect(s.x, s.y, s.r, s.r); }
 
   // sun
-  const sx = W / 2, sy = 70;
+  const sx = W / 2, sy = 80;
   const near = banana && Math.hypot(banana.x * PPM - sx, banana.y * PPM - sy) < 80;
   const glow = ctx.createRadialGradient(sx, sy, 12, sx, sy, 90);
   glow.addColorStop(0, 'rgba(255,220,90,.6)'); glow.addColorStop(1, 'rgba(255,220,90,0)');
@@ -814,6 +942,7 @@ function draw() {
   }
 
   gor.forEach(drawGorilla);
+  if (plane) { drawBanner(plane); drawPlane(plane); }
 
   // aim guide + drag band
   if (state === 'aim' && !isAI(turn) && gor[turn]) {
@@ -856,12 +985,21 @@ function draw() {
     if (p.smoke) {
       const k = 1 - p.life / p.max;
       ctx.globalAlpha = (1 - k) * 0.35;
-      ctx.fillStyle = '#4a4458';
+      ctx.fillStyle = p.col || '#4a4458';
       ctx.beginPath(); ctx.arc(p.x, p.y, p.size * (1 + k * 2.5), 0, 7); ctx.fill();
     } else {
       ctx.globalAlpha = clamp(p.life / 0.5, 0, 1);
       ctx.fillStyle = p.col; ctx.fillRect(p.x, p.y, p.size, p.size);
     }
+  }
+  ctx.globalAlpha = 1;
+  ctx.textAlign = 'center'; ctx.lineJoin = 'round'; ctx.lineWidth = 4;
+  ctx.font = 'bold 22px -apple-system, system-ui, sans-serif';
+  for (const tx of texts) {
+    const k = tx.t / 1.5;
+    ctx.globalAlpha = 1 - k * k;
+    ctx.strokeStyle = 'rgba(0,0,0,.65)'; ctx.strokeText(tx.str, tx.x, tx.y);
+    ctx.fillStyle = tx.col; ctx.fillText(tx.str, tx.x, tx.y);
   }
   ctx.globalAlpha = 1;
   ctx.restore();
