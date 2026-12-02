@@ -85,7 +85,7 @@
       <label>Music volume <input type="range" id="mv" min="0" max="100" value="55"></label>
       <button id="newGame">New game</button>
     </div>
-    <p id="help"><b>Tap to aim:</b> press near your gorilla, drag back like a slingshot, release to throw. The dots show the first moments of the flight. Or use the sliders and Throw. Keyboard: ↑↓ angle, ←→ velocity (Shift = ×5), Enter/Space throws. Angle is measured from horizontal for both players. Drag acts on the banana relative to the wind, so headwinds hurt a lot more than tailwinds help. Hits crater buildings; gorillas fall if you blow out the roof beneath them. Scoring: 100 points for hitting a gorilla, 50 bonus points for shooting down the little airplane (the banana keeps flying after it hits the plane, so you can get both with one throw). First to the target score wins.</p>
+    <p id="help"><b>Tap to aim:</b> press near your gorilla, drag back like a slingshot, release to throw. The dots show the first moments of the flight. Or use the sliders and Throw. Keyboard: ↑↓ angle, ←→ velocity (Shift = ×5), Enter/Space throws. Angle is measured from horizontal for both players. Drag acts on the banana relative to the wind, so headwinds hurt a lot more than tailwinds help. Hits crater buildings; gorillas fall if you blow out the roof beneath them. Scoring: 100 points for hitting a gorilla, 50 bonus points for shooting down the little airplane (the banana keeps flying after it hits the plane, so you can get both with one throw). Careful: a wrecked plane explodes when it crashes, and any gorilla caught in the blast dies no matter who threw the banana (the survivor scores 100; if both die, nobody scores). First to the target score wins.</p>
   </details>
 </div>
 
@@ -362,6 +362,7 @@ let blds = [], gor = [], wind = 0, turn = 0, state = 'aim', roundNo = 0;
 let score = [0, 0], banana = null, traces = [[], []], shake = 0, stars = [], clouds = [];
 let particles = [], blasts = [], trail = [], drag = null;
 let plane = null, planeTimer = 0, texts = [], hits = [0, 0];
+let mush = [], shocks = [], flash = 0;
 const params = [{ a: 45, v: 40 }, { a: 45, v: 40 }];
 let aiTimer = null, nextTimer = null;
 for (let i = 0; i < 110; i++) stars.push({ x: rnd(0, W), y: rnd(0, 400), r: rnd(0.5, 1.5), a: rnd(0.3, 1), p: rnd(0, 6) });
@@ -570,6 +571,26 @@ function hitPlane(who) {
   shake = Math.max(shake, 3);
   hud();
 }
+const BLAST_R = 100;   // px: any gorilla this close to a crashing plane dies, whoever threw the banana
+function bigExplosion(x, y) {
+  crater(x, y, 46);
+  debris(x, y, 60, 40, true);
+  fire(x, y, true);
+  blasts.push({ x, y, r: 150, t: 0 });
+  shocks.push({ x, y, t: 0 });
+  mush.push({ x, y: y + 4, t: 0 });
+  flash = 0.9;
+  shake = Math.max(shake, 20);
+  sfxBoom(true); tone(90, 18, 1.2, 'sawtooth', 0.16);
+  texts.push({ x: clamp(x, 50, W - 50), y: Math.max(40, y - 80), t: 0, str: 'BOOM!', col: '#ffb02e' });
+  if (state === 'over') return;
+  const dead = [];
+  for (let i = 0; i < 2; i++) {
+    const g = gor[i];
+    if (!g.dead && Math.hypot(g.x - x, (g.y - 18) - y) < BLAST_R) dead.push(i);
+  }
+  if (dead.length) killMany(dead);
+}
 function updatePlane(dt) {
   if (!plane) {
     planeTimer -= dt;
@@ -601,9 +622,9 @@ function updatePlane(dt) {
       particles.push({ x: p.x, y: p.y, vx: rnd(-10, 10), vy: rnd(-30, -10), life: 1.2, max: 1.2, size: rnd(5, 8), smoke: true, noGrav: true });
     }
     if (solid(p.x, p.y) || p.y > H + 20) {
-      if (solid(p.x, p.y)) crater(p.x, p.y, 20); else fire(p.x, p.y, false);
-      sfxBoom(false); shake = Math.max(shake, 5);
-      plane = null; planeTimer = rnd(3, 6);
+      const cx = p.x, cy = Math.min(p.y, H - 4);
+      plane = null; planeTimer = rnd(4, 7);
+      bigExplosion(cx, cy);
     }
   }
 }
@@ -640,7 +661,7 @@ function startRound() {
   wind = Math.round(rnd(-MAXWIND, MAXWIND) * 10) / 10;
   turn = roundNo % 2 === 0 ? 1 : 0;
   traces = [[], []]; particles = []; blasts = []; banana = null; trail = []; drag = null;
-  texts = []; planeTimer = 0; spawnPlane(true);
+  texts = []; mush = []; shocks = []; flash = 0; planeTimer = 0; spawnPlane(true);
   state = 'aim';
   $('overlay').style.display = 'none';
   hud(); syncControls(); maybeAI();
@@ -685,23 +706,32 @@ function maybeAI() {
   }, 900);
 }
 
-function kill(i) {
-  const g = gor[i];
-  g.dead = true;
-  const cx = g.x, cy = g.y - 18;
-  debris(cx, cy, 30, 20, true);
-  fire(cx, cy, true);
-  sfxBoom(true);
-  shake = 14;
-  cctx.save();
-  cctx.globalCompositeOperation = 'destination-out';
-  cctx.beginPath(); cctx.arc(cx, g.y + 6, 36, 0, 7); cctx.fill();
-  cctx.restore();
+function kill(i) { killMany([i]); }
+
+function killMany(list) {
+  clearTimeout(nextTimer); clearTimeout(aiTimer);
+  for (const i of list) {
+    const g = gor[i];
+    g.dead = true;
+    const cx = g.x, cy = g.y - 18;
+    debris(cx, cy, 30, 20, true);
+    fire(cx, cy, true);
+    cctx.save();
+    cctx.globalCompositeOperation = 'destination-out';
+    cctx.beginPath(); cctx.arc(cx, g.y + 6, 36, 0, 7); cctx.fill();
+    cctx.restore();
+  }
   refreshMask();
-  const w = 1 - i;
-  score[w] += 100;
-  texts.push({ x: gor[w].x, y: gor[w].y - 56, t: 0, str: '+100', col: w === 0 ? '#ffe135' : '#78dcff' });
-  gor[w].dance = true;
+  sfxBoom(true);
+  shake = Math.max(shake, 14);
+  if (list.length === 1) {
+    const w = 1 - list[0];
+    score[w] += 100;
+    texts.push({ x: gor[w].x, y: gor[w].y - 56, t: 0, str: '+100', col: w === 0 ? '#ffe135' : '#78dcff' });
+    gor[w].dance = true;
+  } else {
+    texts.push({ x: W / 2, y: 150, t: 0, str: 'DOUBLE KO!', col: '#ffffff' });
+  }
   state = 'over'; banana = null;
   hud(); syncControls();
   nextTimer = setTimeout(() => {
@@ -735,6 +765,11 @@ function update(dt) {
   blasts = blasts.filter(b => b.t < 0.7);
   for (const c of clouds) { c.x += c.v * dt; if (c.x > W + 120) c.x = -140; }
   updatePlane(dt);
+  for (const m of mush) m.t += dt;
+  mush = mush.filter(m => m.t < 4.2);
+  for (const sh of shocks) sh.t += dt;
+  shocks = shocks.filter(sh => sh.t < 0.7);
+  flash = Math.max(0, flash - dt * 2.2);
   for (const tx of texts) { tx.t += dt; tx.y -= 28 * dt; }
   texts = texts.filter(tx => tx.t < 1.5);
   shake = Math.max(0, shake - dt * 30);
@@ -834,6 +869,48 @@ function drawBanana(b) {
   ctx.lineWidth = 1.4; ctx.strokeStyle = '#8a6a10'; ctx.lineJoin = 'round'; ctx.stroke();
   ctx.fillStyle = '#5a3d08';
   ctx.beginPath(); ctx.arc(8.9, 4.5, 1.8, 0, 7); ctx.arc(-8.9, 4.5, 1.8, 0, 7); ctx.fill();
+  ctx.restore();
+}
+
+function drawMush(m) {
+  const t = m.t, life = 4.2;
+  const e1 = 1 - Math.pow(1 - Math.min(1, t / 1.7), 3);
+  const e2 = 1 - Math.pow(1 - Math.min(1, t / 2.2), 3);
+  const fade = t > 3.0 ? 1 - (t - 3.0) / (life - 3.0) : 1;
+  const heat = Math.max(0, 1 - t / 1.6);
+  const mx = (a, b) => Math.round(a + (b - a) * heat);
+  const col = (al, dk) => `rgba(${mx(95, 255) * dk | 0},${mx(88, 165) * dk | 0},${mx(105, 55) * dk | 0},${al})`;
+  const stemH = 78 * e1, capR = 8 + 24 * e2, topY = m.y - stemH;
+  ctx.save();
+  ctx.globalAlpha = Math.max(0, fade);
+  if (t < 1.4) {
+    const fr = 34 * (1 - t / 1.4) + 6;
+    const g = ctx.createRadialGradient(m.x, m.y, 2, m.x, m.y, fr);
+    g.addColorStop(0, 'rgba(255,245,190,.95)'); g.addColorStop(1, 'rgba(255,110,30,0)');
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(m.x, m.y, fr, 0, 7); ctx.fill();
+  }
+  for (let j = 0; j <= 10; j++) {
+    const u = j / 10, yy = m.y - stemH * u;
+    const rr = 6 + 5 * (1 - u) + e2 * 2 + Math.sin(t * 3 + j) * 0.8;
+    const xx = m.x + Math.sin(u * 4 + t * 1.3) * 2;
+    ctx.fillStyle = col(0.88, 0.8 + 0.2 * u);
+    ctx.beginPath(); ctx.arc(xx, yy, rr, 0, 7); ctx.fill();
+  }
+  ctx.fillStyle = col(0.9, 0.7);
+  ctx.beginPath(); ctx.ellipse(m.x, topY + capR * 0.28, capR * 0.95, capR * 0.2, 0, 0, 7); ctx.fill();
+  const puffs = 9;
+  for (let k = 0; k < puffs; k++) {
+    const a = Math.PI + (k / (puffs - 1)) * Math.PI;
+    const px = m.x + Math.cos(a) * capR * 1.1, py = topY + Math.sin(a) * capR * 0.5 + capR * 0.1;
+    ctx.fillStyle = col(0.92, 0.85 + 0.15 * (k % 2));
+    ctx.beginPath(); ctx.arc(px, py, capR * 0.42 + Math.sin(t * 2 + k) * 0.8, 0, 7); ctx.fill();
+  }
+  ctx.fillStyle = col(0.95, 1);
+  ctx.beginPath(); ctx.ellipse(m.x, topY - capR * 0.05, capR * 1.05, capR * 0.48, 0, 0, 7); ctx.fill();
+  if (heat > 0) {
+    ctx.fillStyle = `rgba(255,235,150,${0.5 * heat})`;
+    ctx.beginPath(); ctx.ellipse(m.x, topY - capR * 0.15, capR * 0.7, capR * 0.3, 0, 0, 7); ctx.fill();
+  }
   ctx.restore();
 }
 
@@ -995,6 +1072,12 @@ function draw() {
     }
   }
   ctx.globalAlpha = 1;
+  for (const sh of shocks) {
+    const k = sh.t / 0.7, r = BLAST_R * Math.min(1, sh.t / 0.35);
+    ctx.strokeStyle = `rgba(255,230,170,${0.85 * (1 - k)})`; ctx.lineWidth = 1 + 4 * (1 - k);
+    ctx.beginPath(); ctx.arc(sh.x, sh.y, r, 0, 7); ctx.stroke();
+  }
+  for (const m of mush) drawMush(m);
   ctx.textAlign = 'center'; ctx.lineJoin = 'round'; ctx.lineWidth = 4;
   ctx.font = 'bold 22px -apple-system, system-ui, sans-serif';
   for (const tx of texts) {
@@ -1006,6 +1089,7 @@ function draw() {
   ctx.globalAlpha = 1;
   ctx.restore();
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  if (flash > 0) { ctx.fillStyle = `rgba(255,245,220,${flash * 0.55})`; ctx.fillRect(0, 0, W, H); }
   ctx.fillStyle = vig; ctx.fillRect(0, 0, W, H);
 }
 
