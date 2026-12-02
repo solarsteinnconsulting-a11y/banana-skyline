@@ -837,15 +837,17 @@ function drawBanana(b) {
   ctx.restore();
 }
 
-const BANNER_TEXT = 'BONUS +50';   // text on the banner the plane tows
+const BANNER_TEXT = 'GET YOUR VACCINES';   // text on the banner the plane tows
 function drawBanner(p) {
   if (p.state !== 'fly') return;
   const t = performance.now() / 1000, d = p.dir;
   const ax = p.x - d * 29, ay = p.y + 2;
-  const rope = 14, len = 92, hgt = 20, N = 14;
+  const rope = 14, hgt = 20, N = 14;
   const bx = ax - d * rope;
   const yAt = u => ay + Math.sin(t * 6 - u * 5) * 3.2 * u;
   ctx.save();
+  ctx.font = 'bold 12px -apple-system, system-ui, sans-serif';
+  const len = Math.max(92, Math.ceil(ctx.measureText(BANNER_TEXT).width) + 24);
   ctx.lineJoin = 'round';
   ctx.strokeStyle = '#555'; ctx.lineWidth = 1;
   ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, yAt(0) - hgt / 2 + 3); ctx.moveTo(ax, ay); ctx.lineTo(bx, yAt(0) + hgt / 2 - 3); ctx.stroke();
